@@ -1,0 +1,293 @@
+name: Train RookSVG from Scratch
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  train:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install tools
+        run: |
+          pip install --upgrade pip
+          pip install typing-extensions sympy networkx jinja2 fsspec filelock numpy
+          pip install torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          pip install transformers sentencepiece protobuf gguf safetensors
+
+      - name: Train RookSVG from random weights
+        run: |
+          cat << 'EOF' > train_rooksvg.py
+          import copy, math, random, torch
+          import torch.nn.functional as F
+          from transformers import AutoTokenizer, LlamaConfig, LlamaForCausalLM
+
+          torch.set_num_threads(4)
+
+          tokenizer = AutoTokenizer.from_pretrained(
+              "hf-internal-testing/llama-tokenizer",
+              use_fast=False
+          )
+          tokenizer.pad_token = tokenizer.unk_token
+          tokenizer.pad_token_id = tokenizer.unk_token_id
+          eos = tokenizer.eos_token
+
+          HEAD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+          END = '</svg>'
+
+          colors = [
+              "red", "blue", "green", "yellow", "orange", "purple",
+              "pink", "black", "white", "gray", "cyan", "brown", "gold"
+          ]
+
+          def shape_svg(shape, color):
+              if shape == "circle":
+                  inner = f'<circle cx="50" cy="50" r="40" fill="{color}"/>'
+              elif shape == "square":
+                  inner = f'<rect x="20" y="20" width="60" height="60" fill="{color}"/>'
+              elif shape == "triangle":
+                  inner = f'<polygon points="50,10 10,90 90,90" fill="{color}"/>'
+              elif shape == "star":
+                  inner = f'<polygon points="50,5 61,38 96,38 68,59 79,92 50,72 21,92 32,59 4,38 39,38" fill="{color}"/>'
+              elif shape == "heart":
+                  inner = f'<path d="M50 88 L18 54 C4 38 18 14 38 24 C44 27 50 34 50 34 C50 34 56 27 62 24 C82 14 96 38 82 54 Z" fill="{color}"/>'
+              elif shape == "arrow":
+                  inner = f'<polygon points="50,10 90,50 68,50 68,90 32,90 32,50 10,50" fill="{color}"/>'
+              elif shape == "sun":
+                  inner = (
+                      f'<circle cx="50" cy="50" r="22" fill="{color}"/>'
+                      f'<line x1="50" y1="8" x2="50" y2="20" stroke="{color}" stroke-width="4"/>'
+                      f'<line x1="50" y1="80" x2="50" y2="92" stroke="{color}" stroke-width="4"/>'
+                      f'<line x1="8" y1="50" x2="20" y2="50" stroke="{color}" stroke-width="4"/>'
+                      f'<line x1="80" y1="50" x2="92" y2="50" stroke="{color}" stroke-width="4"/>'
+                  )
+              elif shape == "smiley":
+                  inner = (
+                      f'<circle cx="50" cy="50" r="40" fill="{color}"/>'
+                      f'<circle cx="35" cy="40" r="5" fill="black"/>'
+                      f'<circle cx="65" cy="40" r="5" fill="black"/>'
+                      f'<path d="M30 62 Q50 80 70 62" stroke="black" stroke-width="5" fill="none"/>'
+                  )
+              elif shape == "house":
+                  inner = (
+                      f'<polygon points="50,10 10,45 90,45" fill="{color}"/>'
+                      f'<rect x="20" y="45" width="60" height="45" fill="white"/>'
+                  )
+              else:
+                  inner = f'<rect x="20" y="20" width="60" height="60" fill="{color}"/>'
+              return HEAD + inner + END
+
+          scenes = [
+              ("a simple red circle", shape_svg("circle", "red")),
+              ("a simple blue square", shape_svg("square", "blue")),
+              ("a green triangle", shape_svg("triangle", "green")),
+              ("a yellow star", shape_svg("star", "yellow")),
+              ("a pink heart", shape_svg("heart", "pink")),
+              ("a black arrow", shape_svg("arrow", "black")),
+              ("a yellow sun", shape_svg("sun", "yellow")),
+              ("a yellow smiley face", shape_svg("smiley", "yellow")),
+              ("a brown house", shape_svg("house", "brown")),
+              (
+                  "a house with a sun",
+                  HEAD
+                  + '<circle cx="75" cy="20" r="10" fill="yellow"/>'
+                  + '<polygon points="40,20 10,50 70,50" fill="red"/>'
+                  + '<rect x="15" y="50" width="50" height="40" fill="white"/>'
+                  + END
+              ),
+          ]
+
+          conversations = []
+          shapes = [
+              "circle", "square", "triangle", "star", "heart",
+              "arrow", "sun", "smiley", "house"
+          ]
+
+          for color in colors:
+              for shape in shapes:
+                  svg = shape_svg(shape, color)
+                  conversations += [
+                      [("user", f"Make an SVG of a {color} {shape}"), ("assistant", svg)],
+                      [("user", f"Draw a {color} {shape} as SVG"), ("assistant", svg)],
+                      [("user", f"SVG: {color} {shape}"), ("assistant", svg)],
+                      [("user", f"Create an SVG for a {color} {shape}"), ("assistant", svg)],
+                  ]
+
+          for desc, svg in scenes:
+              conversations += [
+                  [("user", f"Make an SVG of {desc}"), ("assistant", svg)],
+                  [("user", f"Draw {desc} as SVG"), ("assistant", svg)],
+                  [("user", f"SVG: {desc}"), ("assistant", svg)],
+              ]
+
+          conversations += [
+              [("user", "Who are you?"), ("assistant", "I am RookSVG. I create SVG drawings from simple prompts.")],
+              [("user", "What do you do?"), ("assistant", "I write SVG code for shapes, icons, and simple scenes.")],
+              [("user", "Hello"), ("assistant", "Hello! Ask me for an SVG, like a red circle or a blue square.")],
+          ]
+
+          random.seed(42)
+          random.shuffle(conversations)
+          print("Total conversations:", len(conversations))
+
+          tokenizer.chat_template = (
+              "{% for message in messages %}"
+              "{% if message['role'] == 'user' %}"
+              "user: {{ message['content'] }}\n"
+              "{% elif message['role'] == 'assistant' %}"
+              "assistant: {{ message['content'] }}{{ eos_token }}\n"
+              "{% endif %}"
+              "{% endfor %}"
+              "{% if add_generation_prompt %}assistant:{% endif %}"
+          )
+          tokenizer.save_pretrained("rooksvg_hf")
+
+          def encode_conv(conv):
+              ids, labels = [], []
+              for role, text in conv:
+                  p_ids = tokenizer(f"{role}:", add_special_tokens=False)["input_ids"]
+                  t_ids = tokenizer(" " + text, add_special_tokens=False)["input_ids"]
+                  nl = tokenizer("\n", add_special_tokens=False)["input_ids"][0]
+                  if role == "assistant":
+                      e_ids = tokenizer(eos, add_special_tokens=False)["input_ids"]
+                      ids.extend(p_ids + t_ids + e_ids + [nl])
+                      labels.extend([-100] * len(p_ids) + t_ids + e_ids + [-100])
+                  else:
+                      ids.extend(p_ids + t_ids + [nl])
+                      labels.extend([-100] * (len(p_ids) + len(t_ids) + 1))
+              return ids, labels
+
+          encoded = []
+          max_seq_len = 256
+          for conv in conversations:
+              ids, labs = encode_conv(conv)
+              ids, labs = ids[:max_seq_len], labs[:max_seq_len]
+              if any(x != -100 for x in labs):
+                  encoded.append((ids, labs))
+
+          random.shuffle(encoded)
+          split = int(len(encoded) * 0.9)
+          train_enc, val_enc = encoded[:split], encoded[split:]
+          print("Train / Val:", len(train_enc), len(val_enc))
+
+          config = LlamaConfig(
+              vocab_size=tokenizer.vocab_size,
+              hidden_size=256,
+              intermediate_size=512,
+              num_hidden_layers=4,
+              num_attention_heads=4,
+              num_key_value_heads=4,
+              max_position_embeddings=512,
+              tie_word_embeddings=False,
+              bos_token_id=tokenizer.bos_token_id,
+              eos_token_id=tokenizer.eos_token_id,
+              pad_token_id=tokenizer.pad_token_id,
+              unk_token_id=tokenizer.unk_token_id,
+              attention_dropout=0.05,
+          )
+          model = LlamaForCausalLM(config)
+
+          def make_batch(batch):
+              ml = max(len(x[0]) for x in batch)
+              inp, lab, mask = [], [], []
+              for ids, labs in batch:
+                  pad = ml - len(ids)
+                  inp.append(ids + [tokenizer.pad_token_id] * pad)
+                  lab.append(labs + [-100] * pad)
+                  mask.append([1] * len(ids) + [0] * pad)
+              return (
+                  torch.tensor(inp, dtype=torch.long),
+                  torch.tensor(lab, dtype=torch.long),
+                  torch.tensor(mask, dtype=torch.long),
+              )
+
+          optimizer = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=0.01)
+          steps = 2500
+          batch_size = 16
+          warmup = 150
+          rng = random.Random(42)
+          best_val = float("inf")
+          best_state = None
+          patience = 0
+          model.train()
+
+          for step in range(steps):
+              if step < warmup:
+                  lr = 2e-3 * (step + 1) / warmup
+              else:
+                  lr = 2e-3 * 0.5 * (1 + math.cos(math.pi * (step - warmup) / (steps - warmup)))
+              for pg in optimizer.param_groups:
+                  pg["lr"] = lr
+
+              batch = [train_enc[rng.randrange(len(train_enc))] for _ in range(batch_size)]
+              inp, lab, mask = make_batch(batch)
+              out = model(input_ids=inp, attention_mask=mask)
+              logits = out.logits[:, :-1, :].contiguous().view(-1, out.logits.size(-1))
+              shift = lab[:, 1:].contiguous().view(-1)
+              loss = F.cross_entropy(logits, shift, ignore_index=-100, label_smoothing=0.02)
+              loss.backward()
+              torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+              optimizer.step()
+              optimizer.zero_grad()
+
+              if step % 250 == 0 and step > 0:
+                  model.eval()
+                  with torch.no_grad():
+                      vb = [val_enc[i] for i in range(min(16, len(val_enc)))]
+                      vi, vl, vm = make_batch(vb)
+                      vo = model(input_ids=vi, attention_mask=vm)
+                      vl2 = vo.logits[:, :-1, :].contiguous().view(-1, vo.logits.size(-1))
+                      vs = vl[:, 1:].contiguous().view(-1)
+                      vloss = F.cross_entropy(vl2, vs, ignore_index=-100).item()
+                  print(f"step {step} lr {lr:.5f} train {loss.item():.4f} val {vloss:.4f}")
+                  if vloss < best_val:
+                      best_val = vloss
+                      best_state = copy.deepcopy(model.state_dict())
+                      patience = 0
+                  else:
+                      patience += 1
+                      if patience >= 3:
+                          print("Early stop at step", step)
+                          break
+                  model.train()
+
+          if best_state is not None:
+              model.load_state_dict(best_state)
+          model.save_pretrained("rooksvg_hf", safe_serialization=False)
+
+          model.eval()
+          for prompt in [
+              "Make an SVG of a red circle",
+              "Draw a blue square as SVG",
+              "SVG: yellow star",
+          ]:
+              full = f"user: {prompt}\nassistant:"
+              ids = tokenizer(full, return_tensors="pt", add_special_tokens=False)["input_ids"]
+              gen = model.generate(
+                  ids,
+                  max_new_tokens=90,
+                  do_sample=False,
+                  eos_token_id=tokenizer.eos_token_id,
+                  pad_token_id=tokenizer.pad_token_id,
+              )
+              print("TEST:", prompt, "->", tokenizer.decode(gen[0], skip_special_tokens=False))
+          EOF
+          python train_rooksvg.py
+
+      - name: Convert to GGUF
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          python llama.cpp/convert_hf_to_gguf.py rooksvg_hf --outfile rooksvg.gguf --outtype f16
+          ls -lh rooksvg.gguf
+
+      - name: Save GGUF file
+        uses: actions/upload-artifact@v4
+        with:
+          name: rooksvg-gguf
+          path: rooksvg.gguf
